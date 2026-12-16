@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "dev.drawingapps.onion-skin",
+  "name": "Onion Skin",
+  "version": "1.0.0",
+  "minAppVersion": "1.14.0",
+  "type": "script_js",
+  "author": "NorMimo",
+  "description": "Onion skin for the layer window: one toggle dims every layer and group except the one you are drawing on. A collapsible drawer holds the dim opacity slider; follows layer switches live, keeps group contents at full opacity, and restores everything when you leave the canvas",
+  "license": "GPL-3.0",
+  "readme": "README.md",
+  "permissions": [
+    "document_meta",
+    "layer_read",
+    "layer_write"
+  ],
+  "script": "scripts/main.js",
+  "i18n": {
+    "zh-CN": "i18n/zh-CN.json"
+  },
+  "actions": [
+    {
+      "id": "onionToggle",
+      "name": "Onion skin",
+      "entry": "onionPress",
+      "description": "Tap to toggle onion skin; hold (shortcut/stylus) to open opacity settings",
+      "mode": "hold",
+      "onRelease": "onionRelease",
+      "shortcut": "Ctrl+Alt+O",
+      "stylus": true
+    }
+  ],
+  "panels": [
+    {
+      "id": "onionPanel",
+      "name": "Onion skin panel",
+      "entry": "onionSurface",
+      "width": 260,
+      "stylus": true
+    }
+  ],
+  "listeners": [
+    { "event": "layer.activeChanged", "entry": "onLayerActiveChanged", "throttleMs": 150 },
+    { "event": "layers.changed", "entry": "onLayersChanged", "throttleMs": 250 },
+    { "event": "document.opened", "entry": "onDocumentEvent", "throttleMs": 200 },
+    { "event": "document.closed", "entry": "onDocumentEvent", "throttleMs": 200 }
+  ]
+}
