@@ -248,19 +248,26 @@ function syncTo(target) {
     var byIndex = {};
     for (var i = 0; i < nodes.length; i++) byIndex[nodes[i].index] = nodes[i];
     var groups = {};
+    var snapDirty = false;
     for (var k = 0; k < list.length; k++) {
         var layer = list[k];
         var node = byIndex[layer.index];
         if (layer.index <= 0) continue;                 // 背景层引擎强制不透明
         if (isMaskNode(node)) continue;                  // 蒙版是遮罩强度, 不淡化
         var uuid = node && node.uuid ? node.uuid : "";
-        if (!(uuid in snap)) continue;                   // 开启后新增的图层不动
+        if (!uuid) continue;                             // 无标识的节点不动
+        if (!(uuid in snap)) {
+            // 开启后新建的图层: 记录当前透明度为原值并纳入管理
+            snap[uuid] = layer.opacity;
+            snapDirty = true;
+        }
         var want = skip[layer.index] ? clamp(snap[uuid], 0, 1) : cfg.dim;
         if (Math.abs(Number(layer.opacity) - want) <= 0.005) continue; // 已到位不写
         var key = want.toFixed(4);
         if (!groups[key]) groups[key] = { opacity: want, indices: [] };
         groups[key].indices.push(layer.index);
     }
+    if (snapDirty) writeSnap(snap);
     var r = writeGroups(groups);
     r.synced = data.synced;
     return r;
@@ -282,12 +289,32 @@ function waitTargetStable() {
 }
 
 /**
+ * 切层事件路径的目标就绪等待: 引擎 setCurrentLayer 异步排队, 事件到达时
+ * document.info.currentLayer 可能仍是旧值 (== 上次锚定的 cfg.target)。
+ *   - 已不等于上次锚定值 → 引擎已切换, 直接采用;
+ *   - 仍等于上次锚定值 → 等待它变化 (上限 20x20ms), 超时兜底用当前值。
+ */
+function waitNewTarget() {
+    var cfg = readCfg();
+    var cur = currentTarget();
+    if (cur < 0) return -1;
+    if (cur !== cfg.target) return cur;
+    for (var i = 0; i < 20; i++) {
+        spinWait(VERIFY_SPIN_MS);
+        var now = currentTarget();
+        if (now >= 0 && now !== cur) return now;
+    }
+    return cur;
+}
+
+/**
  * 规格 1+2+3 的"上述流程" + 20ms 状态核对:
  *   读当前图层 -> 淡化其余 -> 20ms 后核对目标/被操作一致, 不一致更新状态重走流程。
+ * targetOverride: 事件路径已等待确认的新目标 (缺省则走稳定等待)。
  */
-function applyOnion(pass) {
+function applyOnion(pass, targetOverride) {
     pass = pass || 0;
-    var target = waitTargetStable();
+    var target = (targetOverride != null && targetOverride >= 0) ? targetOverride : waitTargetStable();
     if (target < 0) return { ok: false, error: "no active document session" };
     var sync = syncTo(target);
     var cfg = readCfg();
@@ -299,7 +326,7 @@ function applyOnion(pass) {
     var live = currentTarget();
     if (live >= 0 && live !== target) {
         host.log("onion-skin: verify mismatch anchored=", target, " live=", live, "- updating");
-        if (pass + 1 < VERIFY_MAX_PASS) return applyOnion(pass + 1);
+        if (pass + 1 < VERIFY_MAX_PASS) return applyOnion(pass + 1, live);
     }
     return { ok: true, target: target, live: live, written: sync ? (sync.written || 0) : 0 };
 }
@@ -445,13 +472,16 @@ function onionSurface(p) {
 
 /**
  * 图层切换 (规格 2): 重复流程 (流程尾部自带 20ms 状态核对)。
- * 锚定读引擎当前层, 不用事件 detail (UI 下标空间错位)。
+ * 锚定读引擎当前层 (不用 detail: UI 下标空间错位); 但引擎切层是异步排队的,
+ * 事件到达时可能尚未生效, 先等它从上一锚定值变化到新目标再走流程 (否则会锚旧层,
+ * 用户需要画一笔触发 layers.changed 才能纠正)。
  */
 function onLayerActiveChanged(params) {
     try {
         var cfg = readCfg();
         if (!cfg.enabled) return { ok: true, skipped: true };
-        return { ok: true, result: applyOnion(0) };
+        var target = waitNewTarget();
+        return { ok: true, result: applyOnion(0, target) };
     } catch (e) {
         host.log("onion-skin: active change failed:", e && e.message ? e.message : e);
         return { ok: false };
@@ -459,19 +489,15 @@ function onLayerActiveChanged(params) {
 }
 
 /**
- * 其他图层事件 (增删/属性/自触发): 只做一次状态核对 —— 目标与被操作图层
- * 不一致就更新状态重走流程。这也是宿主忙碌吞事件后的兜底自愈入口。
+ * 其他图层事件 (新建/删除/属性/自触发): 结构变化后重新同步 (幂等增量写入,
+ * 全到位时不发任何写), 同时兜住被宿主忙碌吞掉的切层事件 (drift 自愈)。
  */
 function onLayersChanged(params) {
     try {
         var cfg = readCfg();
         if (!cfg.enabled) return { ok: true, skipped: true };
         var live = currentTarget();
-        if (live >= 0 && live !== cfg.target) {
-            host.log("onion-skin: drift detected anchored=", cfg.target, " live=", live);
-            return { ok: true, result: applyOnion(0) };
-        }
-        return { ok: true, verified: true };
+        return { ok: true, result: applyOnion(0, live >= 0 ? live : null) };
     } catch (e) {
         host.log("onion-skin: layer change failed:", e && e.message ? e.message : e);
         return { ok: false };

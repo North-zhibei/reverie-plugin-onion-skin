@@ -3,7 +3,7 @@
   "apiVersion": 1,
   "id": "dev.drawingapps.onion-skin",
   "name": "Onion Skin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.14.0",
   "type": "script_js",
   "author": "NorMimo",
